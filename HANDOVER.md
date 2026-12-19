@@ -214,3 +214,13 @@ were added or changed, and removing the sample folder does too (`app_settings.do
 answer is used only if it is newer (`ask.cached_response`), otherwise the question is answered again from the current data. The cached
 questions still feed Ask's suggestions. Test: `tests/test_ask_loop.py::test_cached_answers_are_not_used_after_the_documents_change`;
 full backend suite 220 passed.
+
+## Update: GraphQL API (branch `feat/graphql-api`)
+`/api/graphql` (Strawberry) beside the REST API, over the same tables and views. Queries: contracts with everything linked to them (parent,
+children, clauses, extracted fields with source clauses, values, checks, obligations, effective terms with their source document, renewal,
+invoices), renewals, obligations, properties, vendors with risk, alerts, invoices. Mutations: correctField, recordRenewalDecision,
+updateObligation, addDocuments, runPipeline. Each mutation calls the same function as its REST endpoint (the REST handlers were split into
+those functions, behaviour unchanged), needs the same role, keeps a property manager to its property, and is audited; GraphQL reads are not
+written to the audit log. Limits: depth 8, 2,000 tokens, 15 aliases, 200 items per list; related rows load in one query per relation.
+Guide: `docs/GRAPHQL.md`; schema: `docs/reference/SCHEMA.graphql`. Tests: `backend/tests/test_graphql.py` (14).
+Not built: subscriptions (live updates over GraphQL), cursor pagination (lists use limit and offset), a frontend that uses it.

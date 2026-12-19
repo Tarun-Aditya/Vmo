@@ -122,7 +122,8 @@ async def access_control(request: Request, call_next):
     resp = await call_next(request)
     if method not in ("GET", "HEAD", "OPTIONS") or "/export" in path:
         # the simulated external systems (/sim/...) stand in for other companies' servers: their traffic is not a change to this application
-        if not path.startswith(("/api/auth/login", "/sim/")) and not (path.startswith("/api/chat") and resp.status_code < 400):
+        # GraphQL sends reads as POST too: its mutations write their own audit entries (app/graphql_api.py), so the endpoint is not logged here
+        if not path.startswith(("/api/auth/login", "/sim/", "/api/graphql")) and not (path.startswith("/api/chat") and resp.status_code < 400):
             await run_in_threadpool(auth.audit, user, method, path, resp.status_code, request.client.host if request.client else None)
     return resp
 

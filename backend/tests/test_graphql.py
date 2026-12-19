@@ -61,9 +61,9 @@ def test_queries_that_are_too_deep_or_too_large_are_refused(client):
     assert len(body["data"]["contracts"]) <= 200
 
 
-def test_it_is_read_only(client):
+def test_only_the_listed_mutations_exist(client):
     _, body = gql(client, 'mutation { deleteContract(id: 1) }')
-    assert body.get("errors")                                              # the schema has no mutations
+    assert body.get("errors")                                              # nothing can be deleted through GraphQL
 
 
 def test_the_endpoint_serves_graphiql_for_a_browser(client):
@@ -112,3 +112,106 @@ def _allowed_ids():
 
     with SessionLocal() as s:
         return scope.contract_ids(s, HARBOR)
+
+
+# ------------------------------------------------------------------ mutations
+@pytest.fixture()
+def scratch_contract(seeded):
+    """A throwaway contract to correct (with a source path, as corrections are kept per file); removed afterwards."""
+    from sqlalchemy import text as t
+
+    from app.db import SessionLocal
+
+    with SessionLocal() as s:
+        cid = s.execute(t("INSERT INTO contracts (title, vendor, type, status, annual_value, source_path) VALUES "
+                          "('GQL scratch MSA', 'GQL Test Inc', 'MSA', 'active', 1000, 'test/gql_scratch.md') RETURNING id")).scalar()
+        s.commit()
+    yield cid
+    with SessionLocal() as s:
+        s.execute(t("DELETE FROM field_corrections WHERE source_path = 'test/gql_scratch.md'"))
+        s.execute(t("DELETE FROM renewal_decisions WHERE contract_id = :c"), {"c": cid})
+        s.execute(t("DELETE FROM contracts WHERE id = :c"), {"c": cid})
+        s.commit()
+
+
+CORRECT = "mutation($id: Int!, $v: String) { correctField(contractId: $id, field: \"annual_value\", value: $v, note: \"from the signed copy\") " \
+          "{ field value original contract { annualValue fields { field value confidence } } } }"
+
+
+def test_correct_field_changes_the_value_and_keeps_the_original(client, scratch_contract):
+    _, body = gql(client, CORRECT, id=scratch_contract, v="2500")
+    assert "errors" not in body, body
+    r = body["data"]["correctField"]
+    assert r["value"] == "2500.0" and r["contract"]["annualValue"] == 2500.0
+    assert {"field": "annual_value", "value": "2500.0", "confidence": 1.0} in r["contract"]["fields"]
+    _, body = gql(client, CORRECT, id=scratch_contract, v="not a number")
+    assert body["errors"][0]["message"].startswith("not a valid value") and body["errors"][0]["extensions"]["code"] == 422
+
+
+def test_record_renewal_decision_and_update_obligation(client, scratch_contract):
+    m = "mutation($id: Int!, $d: String!) { recordRenewalDecision(contractId: $id, decision: $d, note: \"retender\") { id decision contract { title } } }"
+    _, body = gql(client, m, id=scratch_contract, d="renegotiate")
+    assert body["data"]["recordRenewalDecision"]["decision"] == "renegotiate"
+    assert body["data"]["recordRenewalDecision"]["contract"]["title"] == "GQL scratch MSA"
+    _, body = gql(client, m, id=scratch_contract, d="shrug")
+    assert "decision must be" in body["errors"][0]["message"]
+
+    from sqlalchemy import text as t
+
+    from app.db import SessionLocal
+
+    with SessionLocal() as s:
+        oid, before = s.execute(t("SELECT id, status FROM obligations ORDER BY id LIMIT 1")).one()
+    try:
+        _, body = gql(client, "mutation($id: Int!) { updateObligation(id: $id, status: \"done\") { id status contract { id } } }", id=oid)
+        assert body["data"]["updateObligation"]["status"] == "done"
+        _, body = gql(client, "mutation($id: Int!) { updateObligation(id: $id, status: \"maybe\") { id } }", id=oid)
+        assert "status must be" in body["errors"][0]["message"]
+    finally:
+        gql(client, "mutation($id: Int!, $s: String!) { updateObligation(id: $id, status: $s) { id } }", id=oid, s=before)
+
+
+def test_admin_mutations_validate_and_start_runs(client, monkeypatch):
+    _, body = gql(client, 'mutation { addDocuments(files: [{filename: "virus.exe", contentBase64: "AAAA"}]) { saved } }')
+    assert "can be read" in body["errors"][0]["message"] and body["errors"][0]["extensions"]["code"] == 400
+    monkeypatch.setattr("app.routes_admin.start_pipeline_run", lambda: {"started": True})
+    _, body = gql(client, "mutation { runPipeline { started message } }")
+    assert body["data"]["runPipeline"] == {"started": True, "message": None}
+
+
+def test_mutations_need_the_same_role_and_property_as_rest(manager, scratch_contract):
+    c, adm, gm, ids = manager
+    assert c.post("/api/graphql", json={"query": "mutation { runPipeline { started } }"}).status_code == 401      # signed out: refused at the door
+    assert c.post("/api/users", headers=adm, json={"email": "view@hotel.test", "password": "password-1", "role": "viewer"}).status_code == 200
+    viewer = pm.H(c.post("/api/auth/login", json={"email": "view@hotel.test", "password": "password-1"}).json()["token"])
+
+    _, body = gql(c, CORRECT, headers=viewer, id=scratch_contract, v="1")
+    assert body["errors"][0]["message"] == "This needs the reviewer role"
+    _, body = gql(c, CORRECT, headers=gm, id=scratch_contract, v="1")
+    assert "limited to" in body["errors"][0]["message"]                    # a property manager cannot correct fields (nor through REST)
+    _, body = gql(c, "mutation { runPipeline { started } }", headers=gm)
+    assert body["errors"][0]["message"] == "This needs the admin role"
+
+    decide = "mutation($id: Int!) { recordRenewalDecision(contractId: $id, decision: \"exit\") { decision } }"
+    _, body = gql(c, decide, headers=gm, id=ids["lodge"])
+    assert "limited to" in body["errors"][0]["message"]                    # another property's contract
+    _, body = gql(c, decide, headers=gm, id=ids["harbor"])
+    assert body["data"]["recordRenewalDecision"]["decision"] == "exit"      # its own property's contract
+
+    _, body = gql(c, CORRECT, headers=adm, id=scratch_contract, v="3000")
+    assert body["data"]["correctField"]["value"] == "3000.0"
+
+    from sqlalchemy import text as t
+
+    from app.db import SessionLocal
+
+    with SessionLocal() as s:
+        log = s.execute(t("SELECT path, status, event FROM audit_log WHERE path LIKE '/api/graphql%' ORDER BY id")).all()
+        s.execute(t("DELETE FROM renewal_decisions WHERE contract_id = :c"), {"c": ids["harbor"]})
+        s.commit()
+    assert ("/api/graphql mutation correctField", 403, "denied") in log and ("/api/graphql mutation correctField", 200, "request") in log
+    assert ("/api/graphql mutation recordRenewalDecision", 200, "request") in log
+    n = len(log)
+    gql(c, "{ contracts(limit: 3) { id } }", headers=adm)                 # reads are not changes: not written to the audit log
+    with SessionLocal() as s:
+        assert s.execute(t("SELECT count(*) FROM audit_log WHERE path LIKE '/api/graphql%'")).scalar() == n

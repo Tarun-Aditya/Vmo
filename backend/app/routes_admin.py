@@ -88,9 +88,14 @@ def pipeline_put(c: PipelineCfg):
 
 @router.post("/admin/pipeline/run")
 def pipeline_run():
+    return start_pipeline_run()
+
+
+def start_pipeline_run(trigger: str = "manual") -> dict:
+    """Start a run of every pipeline in the background (REST and GraphQL); Admin -> Pipeline shows it live."""
     if pipeline._lock.locked():
         return {"started": False, "message": "a run is already in progress"}
-    threading.Thread(target=pipeline.run_pipeline, kwargs={"trigger": "manual"}, daemon=True).start()
+    threading.Thread(target=pipeline.run_pipeline, kwargs={"trigger": trigger}, daemon=True).start()
     return {"started": True}
 
 
@@ -218,27 +223,32 @@ class FilesIn(BaseModel):
 @router.post("/admin/pipeline/files")
 def pipeline_files(body: FilesIn):
     """Any number of PDF / Word / text files: saved into the inbox and read straight away (identical files already read are recognised and skipped)."""
-    if not body.files:
+    return save_and_read_files([(u.filename, u.content_b64) for u in body.files], body.category, body.owner, body.status)
+
+
+def save_and_read_files(files: list[tuple[str, str]], category: str | None = None, owner: str | None = None, status: str = "active") -> dict:
+    """Save (filename, base64 content) pairs into the inbox and read them as soon as the pipeline is free (REST and GraphQL)."""
+    if not files:
         raise HTTPException(400, "choose at least one file")
     with SessionLocal() as s:
         root = pipeline.inbox_path(s)
-    d = root / ("drafts" if body.status == "draft" else "uploads")
+    d = root / ("drafts" if status == "draft" else "uploads")
     d.mkdir(parents=True, exist_ok=True)
     saved: list[Path] = []
-    for u in body.files:
-        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(u.filename).name) or "document"
+    for filename, content_b64 in files:
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(filename).name) or "document"
         if Path(safe).suffix.lower() not in pipeline.SUPPORTED:
-            raise HTTPException(400, f"{u.filename}: only {', '.join(sorted(pipeline.SUPPORTED))} files can be read")
+            raise HTTPException(400, f"{filename}: only {', '.join(sorted(pipeline.SUPPORTED))} files can be read")
         try:
-            raw = base64.b64decode(u.content_b64, validate=True)
+            raw = base64.b64decode(content_b64, validate=True)
         except Exception:
-            raise HTTPException(400, f"{u.filename}: the file could not be decoded") from None
+            raise HTTPException(400, f"{filename}: the file could not be decoded") from None
         if len(raw) > MAX_BYTES:
-            raise HTTPException(413, f"{u.filename}: larger than {MAX_BYTES // 1024 // 1024} MB")
+            raise HTTPException(413, f"{filename}: larger than {MAX_BYTES // 1024 // 1024} MB")
         f = d / safe
         if not (f.exists() and f.read_bytes() == raw):          # the same file again keeps its timestamp, so the run sees it unchanged
             f.write_bytes(raw)
-        meta = {k: v for k, v in {"category": body.category, "owner": body.owner, "status": body.status if body.status == "draft" else None, "origin": "upload"}.items() if v}
+        meta = {k: v for k, v in {"category": category, "owner": owner, "status": status if status == "draft" else None, "origin": "upload"}.items() if v}
         f.with_suffix(".meta.json").write_text(json.dumps(meta))
         saved.append(f)
     _run_when_free("upload", saved)

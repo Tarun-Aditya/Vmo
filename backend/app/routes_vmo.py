@@ -70,14 +70,24 @@ class ObligationPatch(BaseModel):
 
 @router.patch("/obligations/{oid}")
 def obligation_patch(oid: int, b: ObligationPatch, request: Request):
-    if b.status not in ("open", "done", "waived"):
+    if (cid := obligation_contract(oid)) is not None:
+        scope.check_contract(request, cid)
+    return update_obligation(oid, b.status, b.note, b.completed_on)
+
+
+def obligation_contract(oid: int) -> int | None:
+    r = one("SELECT contract_id FROM obligations WHERE id = :i", i=oid)
+    return r["contract_id"] if r else None
+
+
+def update_obligation(oid: int, status: str, note: str | None = None, completed_on: date | None = None) -> dict:
+    """Mark an obligation open, done or waived (REST and GraphQL). The caller checks the account may act on its contract."""
+    if status not in ("open", "done", "waived"):
         raise HTTPException(422, "status must be open, done or waived")
-    if (cid := one("SELECT contract_id FROM obligations WHERE id = :i", i=oid)):
-        scope.check_contract(request, cid["contract_id"])
-    done_on = b.completed_on or (date.today() if b.status == "done" else None)
+    done_on = completed_on or (date.today() if status == "done" else None)
     with SessionLocal() as s:
         r = s.execute(text("UPDATE obligations SET status=:s, note=COALESCE(:n, note), completed_on=:d, updated_at=now() WHERE id=:i"),
-                      {"s": b.status, "n": b.note, "d": done_on if b.status == "done" else None, "i": oid})
+                      {"s": status, "n": note, "d": done_on if status == "done" else None, "i": oid})
         if not r.rowcount:
             raise HTTPException(404, "obligation not found")
         s.commit()

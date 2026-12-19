@@ -1,4 +1,4 @@
-"""GraphQL API: one endpoint, /api/graphql, over the same data the REST API serves (read-only queries for now).
+"""GraphQL API: one endpoint, /api/graphql, over the same data and the same write operations as the REST API.
 
 What GraphQL adds over REST here: a client asks for a contract and everything linked to it (its clauses, the values extracted with their source
 clause, obligations, failed checks, effective terms after amendments, its renewal deadline, its schedules and their terms) in one request, and gets
@@ -7,6 +7,9 @@ only the fields it asked for. The REST API stays as it is; both read the same ta
 Rules, the same as REST:
 * Access: the access middleware treats /api/graphql as a read (any signed-in viewer when AUTH_MODE=on). A property-limited account is narrowed to its
   property in every resolver: the contracts it can see are scope.contract_ids(property), and everything hangs off those contracts.
+* Writes: the mutations call the same functions as the REST endpoints and need the same role (reviewer to correct a field, record a renewal
+  decision or update an obligation; admin to add documents or run the pipeline); a property manager may record decisions and update
+  obligations for its own property only, as with REST. Every mutation, refused or not, is written to the audit log.
 * Size: queries deeper than MAX_DEPTH, with more than MAX_TOKENS tokens or MAX_ALIASES aliases are refused before they run, and every list returns at
   most MAX_ROWS items.
 * Speed: related rows (clauses, fields, obligations, ...) are loaded for every contract in the response at once, one query per relation, not one
@@ -20,13 +23,14 @@ from decimal import Decimal
 from typing import Optional
 
 import strawberry
-from fastapi import Request
+from fastapi import HTTPException, Request
+from graphql import GraphQLError
 from sqlalchemy import text
 from strawberry.extensions import MaxAliasesLimiter, MaxTokensLimiter, QueryDepthLimiter
 from strawberry.fastapi import BaseContext, GraphQLRouter
 from strawberry.types import Info
 
-from app import scope
+from app import auth, scope
 from app.db import SessionLocal
 
 MAX_ROWS = 200
@@ -58,6 +62,7 @@ class Context(BaseContext):
         super().__init__()
         user = getattr(request.state, "user", None)
         self.user = user
+        self.ip = request.client.host if request.client else None
         self.property: Optional[str] = (user or {}).get("property") or None
         self._session = None
         self._allowed: Optional[set[int]] = None
@@ -540,8 +545,147 @@ class Query:
         return [_invoice(r) for r in rows]
 
 
+# ------------------------------------------------------------------ mutations: the same rules and the same code as the REST endpoints
+def _who(c: Context) -> str:
+    return (c.user or {}).get("email") or "demo@local"
+
+
+def _audit(c: Context, name: str, status: int, event: str = "request", **detail) -> None:
+    auth.audit(c.user, "POST", f"/api/graphql mutation {name}", status, c.ip, event, detail or None)
+
+
+def _require(info: Info, name: str, role: str, property_ok: bool = False) -> Context:
+    """Refuse unless the account has `role` (as REST does for the same change); a property-limited account only where REST allows it.
+    With sign-in off (AUTH_MODE=off) everything is open, as for REST."""
+    c = _ctx(info)
+    if auth.mode() != "on":
+        return c
+    u = c.user
+    if u is None or auth.RANK[u["role"]] < auth.RANK[role]:
+        code = 401 if u is None else 403
+        _audit(c, name, code, "denied")
+        raise GraphQLError("Sign in required" if u is None else f"This needs the {role} role", extensions={"code": code})
+    if u.get("property") and not property_ok:
+        _audit(c, name, 403, "denied")
+        raise GraphQLError(f"Your account is limited to {u['property']}", extensions={"code": 403})
+    return c
+
+
+def _own(c: Context, name: str, contract_id: int | None) -> None:
+    """A property-limited account may only change records of contracts at its property."""
+    if c.property and contract_id is not None and not c.may_see(contract_id):
+        _audit(c, name, 403, "denied", contract_id=contract_id)
+        raise GraphQLError(f"Your account is limited to {c.property}", extensions={"code": 403})
+
+
+def _run(c: Context, name: str, fn, *args, **detail):
+    """Call the shared service function; its HTTP errors become GraphQL errors with the same message and code. Every change is audited."""
+    try:
+        out = fn(*args)
+    except HTTPException as e:
+        _audit(c, name, e.status_code, **detail)
+        raise GraphQLError(str(e.detail), extensions={"code": e.status_code}) from None
+    _audit(c, name, 200, **detail)
+    return out
+
+
+@strawberry.type(description="A corrected field: the new value, and the value the pipeline first extracted.")
+class FieldCorrection:
+    contract_id: int
+    field: str
+    value: Optional[str]
+    original: Optional[str]
+
+    @strawberry.field
+    def contract(self, info: Info) -> Optional[Contract]:
+        return _contract(_ctx(info), self.contract_id)
+
+
+@strawberry.type(description="A recorded renewal decision.")
+class RenewalDecision:
+    id: int
+    contract_id: int
+    decision: str
+
+    @strawberry.field
+    def contract(self, info: Info) -> Optional[Contract]:
+        return _contract(_ctx(info), self.contract_id)
+
+
+@strawberry.input(description="A file to add: its name (with extension: pdf, docx, md, txt, html) and its bytes in base64.")
+class DocumentFile:
+    filename: str
+    content_base64: str
+
+
+@strawberry.type(description="Files saved into the inbox; the pipeline reads them as soon as it is free (watch Admin → Pipeline).")
+class DocumentsAdded:
+    saved: list[str]
+    started: bool
+
+
+@strawberry.type(description="Whether a pipeline run was started.")
+class PipelineRun:
+    started: bool
+    message: Optional[str] = None
+
+
+@strawberry.type
+class Mutation:
+    @strawberry.mutation(description="Correct an extracted field (reviewer). The correction sticks when the document is read again. "
+                                     "Same as PUT /api/contracts/{id}/fields/{field}.")
+    def correct_field(self, info: Info, contract_id: int, field: str, value: Optional[str], note: Optional[str] = None) -> FieldCorrection:
+        from app.routes_quality import apply_correction
+
+        c = _require(info, "correctField", "reviewer")
+        r = _run(c, "correctField", apply_correction, contract_id, field, value, _who(c), note, contract_id=contract_id, field=field)
+        return FieldCorrection(contract_id=contract_id, field=r["field"], value=None if r["value"] is None else str(_num(r["value"])),
+                               original=r["original"])
+
+    @strawberry.mutation(description="Record a renewal decision: renew, renegotiate, exit or extend (reviewer; a property manager for its own "
+                                     "property). Same as POST /api/renewals/decisions.")
+    def record_renewal_decision(self, info: Info, contract_id: int, decision: str, owner: Optional[str] = None,
+                                note: Optional[str] = None) -> RenewalDecision:
+        from app.routes import save_renewal_decision
+
+        c = _require(info, "recordRenewalDecision", "reviewer", property_ok=True)
+        _own(c, "recordRenewalDecision", contract_id)
+        r = _run(c, "recordRenewalDecision", save_renewal_decision, contract_id, decision, owner, note, _who(c), contract_id=contract_id)
+        return RenewalDecision(id=r["id"], contract_id=r["contract_id"], decision=r["decision"])
+
+    @strawberry.mutation(description="Mark an obligation open, done or waived (reviewer; a property manager for its own property). "
+                                     "Same as PATCH /api/obligations/{id}.")
+    def update_obligation(self, info: Info, id: int, status: str, note: Optional[str] = None,
+                          completed_on: Optional[dt.date] = None) -> Obligation:
+        from app.routes_vmo import obligation_contract, update_obligation
+
+        c = _require(info, "updateObligation", "reviewer", property_ok=True)
+        _own(c, "updateObligation", obligation_contract(id))
+        return _obligation(_run(c, "updateObligation", update_obligation, id, status, note, completed_on, obligation_id=id))
+
+    @strawberry.mutation(description="Add documents (admin): saved into the inbox and read by the pipeline; identical files already read are "
+                                     "skipped. `status: \"draft\"` for supplier drafts. Same as POST /api/admin/pipeline/files.")
+    def add_documents(self, info: Info, files: list[DocumentFile], category: Optional[str] = None, owner: Optional[str] = None,
+                      status: str = "active") -> DocumentsAdded:
+        from app.routes_admin import save_and_read_files
+
+        c = _require(info, "addDocuments", "admin")
+        r = _run(c, "addDocuments", save_and_read_files, [(f.filename, f.content_base64) for f in files], category, owner, status,
+                 files=[f.filename for f in files])
+        return DocumentsAdded(saved=r["saved"], started=r["started"])
+
+    @strawberry.mutation(description="Start a run of every pipeline now (admin). Same as POST /api/admin/pipeline/run.")
+    def run_pipeline(self, info: Info) -> PipelineRun:
+        from app.routes_admin import start_pipeline_run
+
+        c = _require(info, "runPipeline", "admin")
+        r = _run(c, "runPipeline", start_pipeline_run)
+        return PipelineRun(started=r["started"], message=r.get("message"))
+
+
 schema = strawberry.Schema(
     query=Query,
+    mutation=Mutation,
     extensions=[      # a fresh instance per request
         lambda: QueryDepthLimiter(max_depth=MAX_DEPTH),
         lambda: MaxTokensLimiter(max_token_count=MAX_TOKENS),

@@ -1,6 +1,6 @@
 # GraphQL API
 
-`/api/graphql` is a read-only GraphQL endpoint over the same data the REST API serves. It sits beside the REST API, not in
+`/api/graphql` is a GraphQL endpoint over the same data and the same changes as the REST API. It sits beside the REST API, not in
 place of it: the screens, connectors, e-signature callbacks and tests keep using REST. Code: `backend/app/graphql_api.py`.
 The full schema is in `docs/reference/SCHEMA.graphql` (generated).
 
@@ -60,15 +60,42 @@ From a `Contract` you can reach: `parent`, `children(type)`, `clauses(type)`, `f
 (configured values and limits), `checks(result)`, `obligations`, `effectiveTerms` (each with `sourceContract`), `renewal`
 and `invoices`. From a `Renewal` or `Obligation`, its `contract`.
 
+## Changing data: mutations
+
+| Mutation | What it does | Who may | Same as |
+|---|---|---|---|
+| `correctField(contractId, field, value, note)` | Correct an extracted field; it sticks when the document is read again, and the first extracted value is kept as `original` | reviewer | `PUT /api/contracts/{id}/fields/{field}` |
+| `recordRenewalDecision(contractId, decision, owner, note)` | Record renew, renegotiate, exit or extend (history kept) | reviewer; a property manager for its property | `POST /api/renewals/decisions` |
+| `updateObligation(id, status, note, completedOn)` | Mark an obligation open, done or waived | reviewer; a property manager for its property | `PATCH /api/obligations/{id}` |
+| `addDocuments(files, category, owner, status)` | Save files (name and base64 bytes) into the inbox; the pipeline reads them as soon as it is free, skipping identical files | admin | `POST /api/admin/pipeline/files` |
+| `runPipeline` | Start a run of every pipeline now | admin | `POST /api/admin/pipeline/run` |
+
+```graphql
+mutation {
+  recordRenewalDecision(contractId: 17, decision: "exit", note: "Retender before the next window") {   # any contract id
+    id decision
+    contract { title renewal { noticeDeadline } }
+  }
+}
+```
+
+Each mutation calls the same function as its REST endpoint, so validation, messages and side effects are identical. An
+error comes back in `errors`, with the REST status in `extensions.code` (400, 401, 403, 404, 413, 422). `correctField`
+values are written as text and converted by field type (`"2500"`, `"2027-03-31"`, `"true"`). Field names for
+`correctField` are the database names (`annual_value`, `payment_terms_days`, ...).
+
 Field names are camelCase versions of the database columns (`payment_terms_days` → `paymentTermsDays`). `effectiveTerms`
 uses the database names in `term` (`payment_terms_days`) so they match the REST API and `v_effective_terms`.
 
 ## Rules
 
-- **Read-only.** There are no mutations yet; changes go through the REST API.
-- **Access, as for REST.** With `AUTH_MODE=on` any signed-in viewer can query. A property-limited account (a property
+- **Access, as for REST.** With `AUTH_MODE=on` any signed-in viewer can query, and each mutation needs the role shown
+  above. With sign-in off, as for REST, everything is open. A property-limited account (a property
   manager) is narrowed to its property in every resolver: the same contracts `app/scope.py` allows for REST, and
-  everything reached from them. Asking for another property, or for a contract outside it by id, returns nothing.
+  everything reached from them. Asking for another property, or for a contract outside it by id, returns nothing; a
+  change to another property's contract is refused.
+- **Audit.** Every mutation, allowed or refused, is written to the audit log as `/api/graphql mutation <name>`. Reads are
+  not changes and are not logged.
 - **Size limits.** A query deeper than 8 levels, longer than 2,000 tokens or with more than 15 aliases is refused before
   it runs. Every list returns at most 200 items (`limit` above 200 is cut to 200; default 50).
 - **Speed.** Related rows are loaded for every contract in the response at once, one query per relation, not one per
@@ -80,9 +107,7 @@ uses the database names in `term` (`payment_terms_days`) so they match the REST 
 - A new relation from `Contract`: add a method that calls `ctx.batch(name, sql, self.id)`, where the SQL selects rows
   with a `contract_id` column filtered by `contract_id = ANY(:ids)`. That keeps it batched.
 - A new list: filter by `ctx.allowed()` (`_ids_clause`) so property-limited accounts stay narrowed.
+- A new mutation: put the change in one function used by the REST endpoint and the mutation, then in the mutation call
+  `_require(info, name, role, property_ok)`, `_own(...)` for a property manager's own records, and `_run(...)`, which
+  turns HTTP errors into GraphQL errors and writes the audit entry.
 - Add a test to `backend/tests/test_graphql.py`, then regenerate the references (`make reference-docs`).
-
-## Next
-
-Mutations (correct an extracted value, record a renewal decision, add a document, run the pipeline), calling the same
-service functions as the REST endpoints and requiring the reviewer role, are the next step after review.

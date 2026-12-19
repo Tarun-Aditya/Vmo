@@ -120,6 +120,22 @@ scalar Date
 """Date with time (isoformat)"""
 scalar DateTime
 
+"""
+A file to add: its name (with extension: pdf, docx, md, txt, html) and its bytes in base64.
+"""
+input DocumentFile {
+  filename: String!
+  contentBase64: String!
+}
+
+"""
+Files saved into the inbox; the pipeline reads them as soon as it is free (watch Admin → Pipeline).
+"""
+type DocumentsAdded {
+  saved: [String!]!
+  started: Boolean!
+}
+
 """A current term after amendments, and the document it comes from."""
 type EffectiveTerm {
   term: String!
@@ -160,6 +176,17 @@ type ExtractedValue {
   page: Int
 }
 
+"""
+A corrected field: the new value, and the value the pipeline first extracted.
+"""
+type FieldCorrection {
+  contractId: Int!
+  field: String!
+  value: String
+  original: String
+  contract: Contract
+}
+
 """An invoice matched to a contract."""
 type Invoice {
   invoiceId: Int!
@@ -172,6 +199,33 @@ type Invoice {
   paidDate: Date
   daysPaidLate: Int
   description: String
+}
+
+type Mutation {
+  """
+  Correct an extracted field (reviewer). The correction sticks when the document is read again. Same as PUT /api/contracts/{id}/fields/{field}.
+  """
+  correctField(contractId: Int!, field: String!, value: String, note: String = null): FieldCorrection!
+
+  """
+  Record a renewal decision: renew, renegotiate, exit or extend (reviewer; a property manager for its own property). Same as POST /api/renewals/decisions.
+  """
+  recordRenewalDecision(contractId: Int!, decision: String!, owner: String = null, note: String = null): RenewalDecision!
+
+  """
+  Mark an obligation open, done or waived (reviewer; a property manager for its own property). Same as PATCH /api/obligations/{id}.
+  """
+  updateObligation(id: Int!, status: String!, note: String = null, completedOn: Date = null): Obligation!
+
+  """
+  Add documents (admin): saved into the inbox and read by the pipeline; identical files already read are skipped. `status: "draft"` for supplier drafts. Same as POST /api/admin/pipeline/files.
+  """
+  addDocuments(files: [DocumentFile!]!, category: String = null, owner: String = null, status: String! = "active"): DocumentsAdded!
+
+  """
+  Start a run of every pipeline now (admin). Same as POST /api/admin/pipeline/run.
+  """
+  runPipeline: PipelineRun!
 }
 
 """A duty under a contract: what, who, when, and its status."""
@@ -189,6 +243,12 @@ type Obligation {
   status: String
   daysLeft: Int
   contract: Contract
+}
+
+"""Whether a pipeline run was started."""
+type PipelineRun {
+  started: Boolean!
+  message: String
 }
 
 """A property (hotel or site)."""
@@ -264,6 +324,14 @@ type Renewal {
   noticeDaysLeft: Int
   bucket: String
   annualValue: Float
+  contract: Contract
+}
+
+"""A recorded renewal decision."""
+type RenewalDecision {
+  id: Int!
+  contractId: Int!
+  decision: String!
   contract: Contract
 }
 

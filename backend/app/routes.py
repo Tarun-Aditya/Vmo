@@ -760,16 +760,23 @@ def record_decision(b: DecisionIn, request: Request):
     from app.routes_auth import me
 
     scope.check_contract(request, b.contract_id)
+    return save_renewal_decision(b.contract_id, b.decision, b.owner, b.note, me(request).get("email"))
 
-    if b.decision not in ("renew", "renegotiate", "exit", "extend"):
+
+DECISIONS = ("renew", "renegotiate", "exit", "extend")
+
+
+def save_renewal_decision(contract_id: int, decision: str, owner: str | None, note: str | None, by: str | None) -> dict:
+    """Store a renewal decision (REST and GraphQL). The caller checks the account may act on the contract."""
+    if decision not in DECISIONS:
         raise HTTPException(422, "decision must be renew, renegotiate, exit or extend")
-    if not q1("SELECT 1 AS x FROM contracts WHERE id = :i", i=b.contract_id):
+    if not q1("SELECT 1 AS x FROM contracts WHERE id = :i", i=contract_id):
         raise HTTPException(404, "contract not found")
     with SessionLocal() as s:
         rid = s.execute(text("INSERT INTO renewal_decisions (contract_id, decision, owner, note, decided_by) VALUES (:c,:d,:o,:n,:u) RETURNING id"),
-                        {"c": b.contract_id, "d": b.decision, "o": (b.owner or "").strip() or None, "n": (b.note or "").strip() or None, "u": me(request).get("email")}).scalar()
+                        {"c": contract_id, "d": decision, "o": (owner or "").strip() or None, "n": (note or "").strip() or None, "u": by}).scalar()
         s.commit()
-    return {"id": rid, "contract_id": b.contract_id, "decision": b.decision}
+    return {"id": rid, "contract_id": contract_id, "decision": decision}
 
 
 @router.get("/renewals/decisions")
