@@ -223,4 +223,7 @@ updateObligation, addDocuments, runPipeline. Each mutation calls the same functi
 those functions, behaviour unchanged), needs the same role, keeps a property manager to its property, and is audited; GraphQL reads are not
 written to the audit log. Limits: depth 8, 2,000 tokens, 15 aliases, 200 items per list; related rows load in one query per relation.
 Guide: `docs/GRAPHQL.md`; schema: `docs/reference/SCHEMA.graphql`. Tests: `backend/tests/test_graphql.py` (14).
-Not built: subscriptions (live updates over GraphQL), cursor pagination (lists use limit and offset), a frontend that uses it.
+The frontend still calls REST for every screen; both styles share one backend, middleware and database, so they always agree.
+Next task: move the frontend's data-heavy screens to GraphQL (contract detail first, then Properties and My hotel), keeping REST for
+uploads, streaming, the editor's live channel and integrations. Not built: subscriptions (live updates over GraphQL), cursor pagination
+(lists use limit and offset).

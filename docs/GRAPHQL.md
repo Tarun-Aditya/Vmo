@@ -4,6 +4,18 @@
 place of it: the screens, connectors, e-signature callbacks and tests keep using REST. Code: `backend/app/graphql_api.py`.
 The full schema is in `docs/reference/SCHEMA.graphql` (generated).
 
+## Who uses it
+
+Today: other systems, reports, scripts, and people in GraphiQL. **The frontend still uses REST** for every screen (through
+`api()` in `frontend/src/lib.ts`). Both go through the same backend, middleware and database, so a change made through
+one is visible through the other at once.
+
+**Next task:** move the frontend's data-heavy screens to GraphQL, starting where one query replaces several REST calls:
+contract detail (the contract, fields, clauses, linked documents, effective terms), then Properties and My hotel (each
+hotel with its contracts and obligations). They will POST to `/api/graphql` through the existing `api()` helper, with no
+new library. REST stays for uploads, streaming (Ask), the editor's live channel, connectors, e-signature callbacks and
+anything not moved.
+
 ## Why it is here
 
 With REST, a client that wants a contract, its schedules, their obligations, the values extracted with their source

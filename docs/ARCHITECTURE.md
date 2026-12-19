@@ -125,7 +125,9 @@ and the evaluations.
 
 React 18, TypeScript, Vite, Tailwind, TanStack Query for data, Recharts for charts. `main.tsx`
 holds the routes, `ui.tsx` the shell (left rail, property picker, Demo/Live switch), `lib.ts` the
-fetch helper (`api()`) and formatting, `forms.tsx` shared form controls. Each screen is one file in `pages/`:
+fetch helper (`api()`) and formatting, `forms.tsx` shared form controls. Every screen talks to the backend through
+`api()` over REST (Ask's streamed answers use Server-Sent Events and the editor's presence a WebSocket); the frontend
+does not use GraphQL yet. Each screen is one file in `pages/`:
 
 | Screen | File | Main API |
 |---|---|---|
