@@ -86,9 +86,13 @@ def test_sla_series_breaches_and_manual_measurement(client):
     worst = next(s for s in r["series"] if s["metric_key"] == "sla_availability_pct")        # sorted: most breaches first
     assert worst["target"] and worst["breaches"] == 2 and worst["credit_usd"] > 0
     assert r["summary"]["breach_months"] >= 4
-    cid = next(s["contract_id"] for s in r["series"] if s["breaches"] == 0 and s["metric_key"] == "sla_availability_pct")
+    clean = next(s for s in r["series"] if s["breaches"] == 0 and s["metric_key"] == "sla_availability_pct")
+    cid = clean["contract_id"]
+    # the seeded series runs up to the seed date, so the manual reading goes in the month after its latest point (a fixed date goes stale)
+    last = date.fromisoformat(clean["points"][-1]["period"][:10])
+    period = date(last.year + last.month // 12, last.month % 12 + 1, 15).isoformat()
     try:
-        assert client.post("/api/sla/measurements", json={"contract_id": cid, "metric_key": "sla_availability_pct", "period": "2026-10-15", "actual": 97.0}).status_code == 200
+        assert client.post("/api/sla/measurements", json={"contract_id": cid, "metric_key": "sla_availability_pct", "period": period, "actual": 97.0}).status_code == 200
         cirrus = next(s for s in client.get("/api/sla").json()["series"] if s["contract_id"] == cid and s["metric_key"] == "sla_availability_pct")
         assert cirrus["breaches"] == 1 and cirrus["points"][-1]["actual"] == 97.0
     finally:
