@@ -15,6 +15,7 @@ Every screen, rule, alert and answer is computed from that one dataset.
 | Understand the tables and views | [`DATA_MODEL.md`](DATA_MODEL.md) |
 | Change the code | [`DEVELOPMENT.md`](DEVELOPMENT.md) |
 | Look up an endpoint | [`reference/API.md`](reference/API.md) (generated) |
+| Query the data with GraphQL | [`GRAPHQL.md`](GRAPHQL.md), schema in [`reference/SCHEMA.graphql`](reference/SCHEMA.graphql) (generated) |
 | Look up a table, column or index | [`reference/DATABASE.md`](reference/DATABASE.md) (generated) |
 | Review security controls and gaps | [`SECURITY.md`](SECURITY.md) |
 | Know what was measured, and the limits | [`../HANDOVER.md`](../HANDOVER.md) |

@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app import auth, kcc, scheduler, scope
 from app.db import SessionLocal, engine
+from app.graphql_api import router as graphql_router
 from app.routes import router
 from app.routes_admin import router as admin_router
 from app.routes_alerts import router as alerts_router
@@ -160,6 +161,7 @@ if os.environ.get('SIMULATORS', '0') == '1':        # stand-ins for ERP and e-si
     app.mount('/sim/gdrive', sim_cloud.Lazy(0))
     app.mount('/sim/graph', sim_cloud.Lazy(1))
 app.include_router(vmo_router)
+app.include_router(graphql_router)   # /api/graphql: read-only GraphQL over the same data (GraphiQL on GET)
 app.include_router(hotel_router)
 
 

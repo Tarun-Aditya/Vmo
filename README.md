@@ -14,8 +14,8 @@ standards, and anything else you ask about the portfolio, with the clause to che
 > person and document in the demo data is fictional.
 
 **Documentation.** [`docs/`](docs/README.md): [setup and configuration](docs/SETUP.md), [architecture](docs/ARCHITECTURE.md),
-[the document pipeline](docs/PIPELINE.md), [data model](docs/DATA_MODEL.md), [development](docs/DEVELOPMENT.md), and generated references for
-[every API endpoint](docs/reference/API.md) and [every table and view](docs/reference/DATABASE.md).
+[the document pipeline](docs/PIPELINE.md), [data model](docs/DATA_MODEL.md), [development](docs/DEVELOPMENT.md), [GraphQL](docs/GRAPHQL.md), and generated
+references for [every API endpoint](docs/reference/API.md), [every table and view](docs/reference/DATABASE.md) and the [GraphQL schema](docs/reference/SCHEMA.graphql).
 
 **Navigation.** The left rail keeps the everyday screens in view: My hotel, Portfolio, Properties, Compare, Renewals, Contracts, Ask and Redline; the rest
 fold under **More**. A **Property** picker at the top narrows Renewals, Contracts, Obligations, Certificates, Spend and Alerts to one hotel.

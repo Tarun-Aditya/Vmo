@@ -23,7 +23,7 @@ from app.db import SessionLocal
 RANK = {"viewer": 0, "reviewer": 1, "admin": 2}
 SESSION_HOURS = 12
 PUBLIC = ("/health", "/api/auth/login", "/api/auth/config", "/api/auth/bootstrap", "/api/auth/oidc", "/api/meta", "/api/shared", "/api/sign", "/api/signatures/webhook", "/sim")        # /api/shared/<token>: the link itself is the credential, checked per request
-READ_LIKE_POSTS = ("/api/ask", "/api/chat")         # POSTs that only read (questions): viewers may ask
+READ_LIKE_POSTS = ("/api/ask", "/api/chat", "/api/graphql")         # POSTs that only read (questions, GraphQL queries): viewers may ask
 
 
 def mode() -> str:

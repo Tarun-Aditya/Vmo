@@ -16,6 +16,7 @@ dependencies = [
   "fastembed>=0.3",             # real sentence embeddings (ONNX, BAAI/bge-small-en-v1.5, no torch); falls back to hashed vectors offline
   "pyjwt[crypto]>=2.8",         # OpenID Connect token checks
   "cryptography>=42",           # encrypted connector secrets, JWT keys
+  "strawberry-graphql>=0.240",  # GraphQL API at /api/graphql (typed schema, FastAPI router, query limits)
 ]
 
 [project.optional-dependencies]

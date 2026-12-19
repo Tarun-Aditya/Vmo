@@ -12,9 +12,10 @@ from sqlalchemy import text
 # cannot show other properties' data by accident). GET unless listed in WRITE_OK.
 READ_OK = ("/api/auth", "/api/meta", "/api/status", "/api/my-property", "/api/properties", "/api/contracts", "/api/renewals", "/api/portfolio-map",
            "/api/obligations", "/api/sla", "/api/certificates", "/api/alerts", "/api/spend", "/api/invoices", "/api/service-events", "/api/vendor-contacts",
-           "/api/conversations")
+           "/api/conversations", "/api/graphql")
 WRITE_OK = ("/api/auth/logout", "/api/auth/mfa", "/api/ask", "/api/chat", "/api/obligations/", "/api/certificates/", "/api/alerts/", "/api/service-events",
-            "/api/vendor-contacts", "/api/renewals/decisions", "/api/conversations")
+            "/api/vendor-contacts", "/api/renewals/decisions", "/api/conversations",
+            "/api/graphql")      # GraphQL narrows every resolver to the account's property (app/graphql_api.py)
 
 
 READ_EXACT = ("/api/documents", "/api/ask/suggestions")      # these two lists are narrowed to the property; the paths under /api/documents/ are not allowed

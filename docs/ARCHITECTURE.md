@@ -105,6 +105,10 @@ terms, clauses and operational data in one query.
 (obligations, SLA, spend, risk, benchmarks, feeds) and `routes_hotel.py` (properties, compare,
 certificates, My hotel). Every endpoint is listed in `docs/reference/API.md`.
 
+**GraphQL:** `graphql_api.py` serves read-only GraphQL at `/api/graphql` (Strawberry) over the same tables and views, beside
+the REST API: a contract and everything linked to it in one request, with the same access and property rules. See
+`docs/GRAPHQL.md`.
+
 **Connectors and simulators:** `connectors/` holds Google Drive, Microsoft Graph (OneDrive and
 SharePoint), mailbox (IMAP) and REST/OData procurement connectors, with secrets encrypted by
 `connectors/crypto.py`. `simulators/` holds stand-ins with the same API shapes (cloud drives, ERP,
